@@ -32,6 +32,10 @@ class TournamentMatch extends Model
         'winner_team_id',
         'status',
         'scheduled_at',
+        'details',
+        'evidence_path',
+        'reported_by_team_id',
+        'confirmation_status',
     ];
 
     /**
@@ -46,6 +50,7 @@ class TournamentMatch extends Model
             'home_score' => 'integer',
             'away_score' => 'integer',
             'scheduled_at' => 'datetime',
+            'details' => 'array',
         ];
     }
 
@@ -79,5 +84,13 @@ class TournamentMatch extends Model
     public function winner(): BelongsTo
     {
         return $this->belongsTo(Team::class, 'winner_team_id');
+    }
+
+    /**
+     * The team that reported the match score.
+     */
+    public function reportedByTeam(): BelongsTo
+    {
+        return $this->belongsTo(Team::class, 'reported_by_team_id');
     }
 }

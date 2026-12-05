@@ -37,8 +37,10 @@ Route::middleware('auth')->group(function () {
     Route::post('/tournaments/{tournament}/matches', [TournamentController::class, 'storeManualMatch'])->name('tournaments.matches.store');
 
     Route::patch('/matches/{match}/score', [MatchController::class, 'reportScore'])->name('matches.score');
+    Route::patch('/matches/{match}/confirm', [MatchController::class, 'confirmScore'])->name('matches.confirm');
 });
 
+Route::get('/tournaments/invite/{code}', [TournamentController::class, 'joinByInvite'])->name('tournaments.invite');
 Route::get('/tournaments/{tournament}', [TournamentController::class, 'show'])->name('tournaments.show');
 
 require __DIR__.'/auth.php';

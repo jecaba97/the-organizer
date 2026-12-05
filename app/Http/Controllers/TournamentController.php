@@ -8,6 +8,7 @@ use App\Models\Tournament;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class TournamentController extends Controller
@@ -24,6 +25,22 @@ class TournamentController extends Controller
         $tournaments = Tournament::query()
             ->with('organizer')
             ->withCount('teams')
+            ->where(function ($query) {
+                $query->whereNull('settings')
+                    ->orWhereNull('settings->participation->visibility')
+                    ->orWhere('settings->participation->visibility', 'public');
+
+                if (auth()->check()) {
+                    $userId = auth()->id();
+                    $query->orWhere('organizer_id', $userId)
+                        ->orWhereHas('teams.members', function ($q) use ($userId) {
+                            $q->where('users.id', $userId);
+                        })
+                        ->orWhereHas('teams', function ($q) use ($userId) {
+                            $q->where('captain_id', $userId);
+                        });
+                }
+            })
             ->when($search, function ($query, $search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('name', 'like', "%{$search}%")
@@ -44,10 +61,33 @@ class TournamentController extends Controller
     }
 
     /**
-     * Display the public detail page of a tournament.
+     * Display the public detail page of a tournament (or private if authorized).
      */
-    public function show(Tournament $tournament): View
+    public function show(Request $request, Tournament $tournament): View
     {
+        if ($tournament->getRule('participation.visibility', 'public') === 'private') {
+            $allowedInSession = in_array(
+                $tournament->id,
+                $request->session()->get('allowed_private_tournaments', []),
+                true
+            );
+
+            $userId = auth()->id();
+            $isOrganizerOrMember = auth()->check() && (
+                $userId === $tournament->organizer_id
+                || $tournament->teams()
+                    ->where(function ($q) use ($userId) {
+                        $q->where('captain_id', $userId)
+                            ->orWhereHas('members', fn ($m) => $m->where('users.id', $userId));
+                    })
+                    ->exists()
+            );
+
+            if (! $allowedInSession && ! $isOrganizerOrMember) {
+                abort(403, 'Este torneo es privado. Necesitas un enlace de invitación para acceder.');
+            }
+        }
+
         $tournament->load([
             'organizer',
             'teams.captain',
@@ -81,6 +121,22 @@ class TournamentController extends Controller
     }
 
     /**
+     * Grant session access to a private tournament via invite code and redirect to it.
+     */
+    public function joinByInvite(Request $request, string $code): RedirectResponse
+    {
+        $tournament = Tournament::where('invite_code', $code)->firstOrFail();
+
+        $allowed = $request->session()->get('allowed_private_tournaments', []);
+        if (! in_array($tournament->id, $allowed, true)) {
+            $allowed[] = $tournament->id;
+            $request->session()->put('allowed_private_tournaments', $allowed);
+        }
+
+        return redirect()->route('tournaments.show', $tournament);
+    }
+
+    /**
      * Show the form for creating a new tournament.
      */
     public function create(): View
@@ -96,6 +152,17 @@ class TournamentController extends Controller
         $data = $request->validated();
         $data['organizer_id'] = auth()->id();
         $data['status'] = 'open';
+
+        $settings = $this->mergeSettings($data['settings'] ?? []);
+        $data['settings'] = $settings;
+
+        if (($settings['participation']['visibility'] ?? 'public') === 'private') {
+            do {
+                $code = Str::upper(Str::random(8));
+            } while (Tournament::where('invite_code', $code)->exists());
+
+            $data['invite_code'] = $code;
+        }
 
         $tournament = Tournament::create($data);
 
@@ -154,6 +221,16 @@ class TournamentController extends Controller
         if ($tournament->teams()->count() >= $tournament->max_teams) {
             return back()->withErrors([
                 'team_id' => 'El torneo ha alcanzado el límite máximo de equipos.',
+            ]);
+        }
+
+        $minRoster = (int) $tournament->getRule('participation.min_roster', 1);
+        $maxRoster = (int) $tournament->getRule('participation.max_roster', 20);
+        $memberCount = $team->members()->count();
+
+        if ($memberCount < $minRoster || $memberCount > $maxRoster) {
+            return back()->withErrors([
+                'team_id' => "El equipo debe tener entre {$minRoster} y {$maxRoster} miembros para inscribirse (actualmente tiene {$memberCount}).",
             ]);
         }
 
@@ -309,5 +386,25 @@ class TournamentController extends Controller
             $last = array_pop($teamIds);
             array_splice($teamIds, 1, 0, [$last]);
         }
+    }
+
+    /**
+     * Merge validated tournament settings with defaults, preserving explicit tiebreakers.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    private function mergeSettings(array $input): array
+    {
+        $defaults = Tournament::DEFAULT_SETTINGS;
+        $tiebreakers = $input['scoring']['tiebreakers'] ?? null;
+
+        $merged = array_replace_recursive($defaults, $input);
+
+        if (is_array($tiebreakers) && $tiebreakers !== []) {
+            $merged['scoring']['tiebreakers'] = array_values($tiebreakers);
+        }
+
+        return $merged;
     }
 }
