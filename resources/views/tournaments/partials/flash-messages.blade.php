@@ -7,6 +7,9 @@
         'fixtures-generated' => 'Cuadro y calendario generados correctamente.',
         'match-created' => 'Partido añadido manualmente correctamente.',
         'score-reported' => 'Marcador registrado y clasificación actualizada.',
+        'score-pending-confirmation' => 'Marcador registrado. Pendiente de confirmación por el equipo rival o el organizador.',
+        'score-confirmed' => 'Resultado confirmado y clasificación actualizada.',
+        'score-already-confirmed' => 'Este marcador ya había sido confirmado anteriormente.',
     ];
     $status = session('status');
     $statusText = $status ? ($statusMessages[$status] ?? $status) : null;

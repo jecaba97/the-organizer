@@ -19,6 +19,26 @@
         [$statusLabel, $statusClass] = $statusMap[$tournament->status] ?? [$tournament->status, 'bg-gray-100 text-gray-700'];
         $formatLabel = $tournament->format === 'league' ? 'Liguilla' : 'Eliminatoria';
         $isOrganizer = auth()->check() && auth()->id() === $tournament->organizer_id;
+        $visibility = $tournament->getRule('participation.visibility', 'public');
+        $validationMode = $tournament->getRule('validation.mode', 'direct');
+        $validationLabels = [
+            'direct' => 'Publicación directa',
+            'cross_confirmation' => 'Confirmación cruzada entre capitanes',
+            'screenshot_required' => 'Captura de pantalla obligatoria',
+        ];
+        $tiebreakerLabels = [
+            'head_to_head' => 'Enfrentamiento directo',
+            'goal_difference' => 'Diferencia de goles/sets',
+            'goals_for' => 'Goles/sets a favor',
+            'fewest_losses' => 'Menor nº de derrotas',
+        ];
+        $seriesMaxGamesMap = [
+            'bo1' => 1,
+            'bo2' => 2,
+            'bo3' => 3,
+            'bo5' => 5,
+            'bo7' => 7,
+        ];
     @endphp
 
     <div class="py-10">
@@ -67,6 +87,76 @@
                             </form>
                         </div>
                     @endcan
+                </div>
+            </div>
+
+            <!-- Banner de enlace de invitación para torneos privados -->
+            @if ($visibility === 'private' && $isOrganizer && $tournament->invite_code)
+                @php
+                    $inviteUrl = route('tournaments.invite', $tournament->invite_code);
+                @endphp
+                <div class="bg-indigo-50 border border-indigo-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3" x-data="{ copied: false }">
+                    <div class="text-sm text-indigo-900">
+                        <p class="font-semibold">Torneo privado — Enlace de invitación</p>
+                        <p class="text-xs text-indigo-700 break-all mt-0.5">{{ $inviteUrl }}</p>
+                    </div>
+                    <button
+                        type="button"
+                        @click="navigator.clipboard.writeText(@js($inviteUrl)); copied = true; setTimeout(() => copied = false, 2000)"
+                        class="inline-flex items-center px-3 py-1.5 bg-indigo-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-indigo-700 transition shrink-0"
+                    >
+                        <span x-show="!copied">Copiar enlace</span>
+                        <span x-show="copied" x-cloak>¡Copiado!</span>
+                    </button>
+                </div>
+            @endif
+
+            <!-- Reglas de Competición -->
+            <div class="bg-white shadow-sm sm:rounded-lg p-6">
+                <h4 class="text-base font-semibold text-gray-900 mb-3">Reglas de Competición</h4>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 text-sm">
+                    <div class="bg-gray-50 rounded-lg p-3 border border-gray-100">
+                        <p class="text-xs font-semibold text-gray-500 uppercase">Series</p>
+                        <p class="text-gray-800 mt-1">
+                            @if ($tournament->format === 'league')
+                                Liga: <strong>{{ strtoupper($tournament->getRule('series.group_stage', 'bo1')) }}</strong>
+                            @else
+                                Rondas: <strong>{{ strtoupper($tournament->getRule('series.knockout', 'bo3')) }}</strong> · Final: <strong>{{ strtoupper($tournament->getRule('series.final', 'bo5')) }}</strong>
+                            @endif
+                        </p>
+                    </div>
+
+                    <div class="bg-gray-50 rounded-lg p-3 border border-gray-100">
+                        <p class="text-xs font-semibold text-gray-500 uppercase">Puntuación</p>
+                        <p class="text-gray-800 mt-1">
+                            @if ($tournament->getRule('scoring.series_scoring', false))
+                                Serie ({{ $tournament->getRule('scoring.series_clean_win', 3) }}/{{ $tournament->getRule('scoring.series_close_win', 2) }}/{{ $tournament->getRule('scoring.series_close_loss', 1) }}/{{ $tournament->getRule('scoring.series_clean_loss', 0) }})
+                            @else
+                                V: <strong>{{ $tournament->getRule('scoring.win', 3) }}</strong> · E: <strong>{{ $tournament->getRule('scoring.draw', 1) }}</strong> · D: <strong>{{ $tournament->getRule('scoring.loss', 0) }}</strong>
+                            @endif
+                        </p>
+                    </div>
+
+                    <div class="bg-gray-50 rounded-lg p-3 border border-gray-100">
+                        <p class="text-xs font-semibold text-gray-500 uppercase">Desempates</p>
+                        <p class="text-gray-800 mt-1 text-xs">
+                            {{ collect($tournament->getRule('scoring.tiebreakers', []))->map(fn ($tb) => $tiebreakerLabels[$tb] ?? $tb)->implode(' > ') }}
+                        </p>
+                    </div>
+
+                    <div class="bg-gray-50 rounded-lg p-3 border border-gray-100">
+                        <p class="text-xs font-semibold text-gray-500 uppercase">Roster permitido</p>
+                        <p class="text-gray-800 mt-1">
+                            <strong>{{ $tournament->getRule('participation.min_roster', 1) }} - {{ $tournament->getRule('participation.max_roster', 20) }}</strong> jugadores
+                        </p>
+                    </div>
+
+                    <div class="bg-gray-50 rounded-lg p-3 border border-gray-100">
+                        <p class="text-xs font-semibold text-gray-500 uppercase">Validación</p>
+                        <p class="text-gray-800 mt-1">
+                            {{ $validationLabels[$validationMode] ?? $validationMode }}
+                        </p>
+                    </div>
                 </div>
             </div>
 
@@ -313,6 +403,8 @@
                                 <div class="space-y-3">
                                     @foreach ($roundMatches as $match)
                                         @php
+                                            $seriesFormat = $tournament->getSeriesFormatForMatch($match);
+                                            $maxGames = $seriesMaxGamesMap[$seriesFormat] ?? 1;
                                             $canReport = $match->away_team_id !== null
                                                 && auth()->check()
                                                 && (
@@ -320,88 +412,187 @@
                                                     || auth()->id() === $match->homeTeam?->captain_id
                                                     || auth()->id() === $match->awayTeam?->captain_id
                                                 );
+                                            $rivalTeamId = $match->reported_by_team_id === $match->home_team_id
+                                                ? $match->away_team_id
+                                                : $match->home_team_id;
+                                            $rivalCaptainId = $rivalTeamId === $match->home_team_id
+                                                ? $match->homeTeam?->captain_id
+                                                : $match->awayTeam?->captain_id;
+                                            $canConfirm = $match->confirmation_status === 'pending_confirmation'
+                                                && auth()->check()
+                                                && ($isOrganizer || auth()->id() === $rivalCaptainId);
+                                            $partials = $match->details['games'] ?? [];
                                         @endphp
 
-                                        <div class="border border-gray-200 rounded-lg p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                                            <div class="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
-                                                <!-- Estado y fecha -->
-                                                <div class="flex items-center gap-2 shrink-0">
-                                                    @if ($match->status === 'completed')
-                                                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-                                                            Finalizado
+                                        <div class="border border-gray-200 rounded-lg p-4 flex flex-col gap-4">
+                                            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                                                <div class="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
+                                                    <!-- Estado, serie y fecha -->
+                                                    <div class="flex items-center flex-wrap gap-2 shrink-0">
+                                                        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-indigo-100 text-indigo-800">
+                                                            {{ strtoupper($seriesFormat) }}
                                                         </span>
-                                                    @else
-                                                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
-                                                            Pendiente
-                                                        </span>
-                                                    @endif
 
-                                                    @if ($match->scheduled_at)
-                                                        <span class="text-xs text-gray-500">
-                                                            {{ $match->scheduled_at->format('d/m/Y H:i') }}
-                                                        </span>
-                                                    @endif
+                                                        @if ($match->confirmation_status === 'pending_confirmation')
+                                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+                                                                Pendiente de confirmación
+                                                            </span>
+                                                        @elseif ($match->status === 'completed')
+                                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                                                                Finalizado
+                                                            </span>
+                                                        @else
+                                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-gray-700">
+                                                                Pendiente
+                                                            </span>
+                                                        @endif
+
+                                                        @if ($match->scheduled_at)
+                                                            <span class="text-xs text-gray-500">
+                                                                {{ $match->scheduled_at->format('d/m/Y H:i') }}
+                                                            </span>
+                                                        @endif
+                                                    </div>
+
+                                                    <!-- Equipos, marcador y parciales -->
+                                                    <div class="space-y-1">
+                                                        <div class="flex items-center gap-3 flex-wrap text-sm">
+                                                            <span class="font-semibold text-gray-900">
+                                                                @if ($match->homeTeam)
+                                                                    <span class="text-indigo-600">[{{ $match->homeTeam->tag }}]</span> {{ $match->homeTeam->name }}
+                                                                @else
+                                                                    Por definir
+                                                                @endif
+                                                            </span>
+
+                                                            <span class="px-2.5 py-1 rounded bg-gray-100 font-bold text-gray-900 text-xs">
+                                                                @if ($match->away_team_id === null)
+                                                                    BYE
+                                                                @elseif ($match->home_score !== null && $match->away_score !== null)
+                                                                    {{ $match->home_score }} - {{ $match->away_score }}
+                                                                @else
+                                                                    vs
+                                                                @endif
+                                                            </span>
+
+                                                            <span class="font-semibold text-gray-900">
+                                                                @if ($match->awayTeam)
+                                                                    <span class="text-indigo-600">[{{ $match->awayTeam->tag }}]</span> {{ $match->awayTeam->name }}
+                                                                @else
+                                                                    <span class="text-gray-500 italic">Pase directo / BYE</span>
+                                                                @endif
+                                                            </span>
+                                                        </div>
+
+                                                        @if (! empty($partials))
+                                                            <p class="text-xs text-gray-500">
+                                                                Parciales:
+                                                                {{ collect($partials)->map(fn ($g) => ($g['home'] ?? 0) . '-' . ($g['away'] ?? 0))->implode(', ') }}
+                                                            </p>
+                                                        @endif
+
+                                                        @if ($match->evidence_path)
+                                                            <p class="text-xs">
+                                                                <a href="{{ Storage::url($match->evidence_path) }}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:text-indigo-800 underline">
+                                                                    Ver captura de prueba
+                                                                </a>
+                                                            </p>
+                                                        @endif
+                                                    </div>
                                                 </div>
 
-                                                <!-- Equipos y marcador -->
-                                                <div class="flex items-center gap-3 flex-wrap text-sm">
-                                                    <span class="font-semibold text-gray-900">
-                                                        @if ($match->homeTeam)
-                                                            <span class="text-indigo-600">[{{ $match->homeTeam->tag }}]</span> {{ $match->homeTeam->name }}
-                                                        @else
-                                                            Por definir
-                                                        @endif
-                                                    </span>
-
-                                                    <span class="px-2.5 py-1 rounded bg-gray-100 font-bold text-gray-900 text-xs">
-                                                        @if ($match->away_team_id === null)
-                                                            BYE
-                                                        @elseif ($match->home_score !== null && $match->away_score !== null)
-                                                            {{ $match->home_score }} - {{ $match->away_score }}
-                                                        @else
-                                                            vs
-                                                        @endif
-                                                    </span>
-
-                                                    <span class="font-semibold text-gray-900">
-                                                        @if ($match->awayTeam)
-                                                            <span class="text-indigo-600">[{{ $match->awayTeam->tag }}]</span> {{ $match->awayTeam->name }}
-                                                        @else
-                                                            <span class="text-gray-500 italic">Pase directo / BYE</span>
-                                                        @endif
-                                                    </span>
+                                                <!-- Confirmación y Reporte de Resultados -->
+                                                <div class="flex flex-wrap items-center gap-3 shrink-0">
+                                                    @if ($canConfirm)
+                                                        <form method="POST" action="{{ route('matches.confirm', $match) }}">
+                                                            @csrf
+                                                            @method('PATCH')
+                                                            <button type="submit" class="inline-flex items-center px-3 py-1.5 bg-emerald-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-emerald-700 transition">
+                                                                Confirmar resultado
+                                                            </button>
+                                                        </form>
+                                                    @endif
                                                 </div>
                                             </div>
 
-                                            <!-- Reporte de Resultados (HU-07) -->
                                             @if ($canReport)
-                                                <form method="POST" action="{{ route('matches.score', $match) }}" class="flex items-center gap-2 shrink-0">
+                                                <form method="POST" action="{{ route('matches.score', $match) }}" enctype="multipart/form-data" class="pt-3 border-t border-gray-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                                                     @csrf
                                                     @method('PATCH')
-                                                    <input
-                                                        type="number"
-                                                        name="home_score"
-                                                        min="0"
-                                                        max="999"
-                                                        value="{{ $match->home_score ?? 0 }}"
-                                                        aria-label="Marcador local"
-                                                        required
-                                                        class="w-16 rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 text-sm text-center"
-                                                    >
-                                                    <span class="text-gray-400 font-bold">-</span>
-                                                    <input
-                                                        type="number"
-                                                        name="away_score"
-                                                        min="0"
-                                                        max="999"
-                                                        value="{{ $match->away_score ?? 0 }}"
-                                                        aria-label="Marcador visitante"
-                                                        required
-                                                        class="w-16 rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 text-sm text-center"
-                                                    >
-                                                    <button type="submit" class="inline-flex items-center px-3 py-1.5 bg-indigo-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-indigo-700 transition">
-                                                        Guardar
-                                                    </button>
+
+                                                    <div class="flex flex-wrap items-center gap-3">
+                                                        <div class="flex items-center gap-2">
+                                                            <span class="text-xs font-semibold text-gray-600">Global:</span>
+                                                            <input
+                                                                type="number"
+                                                                name="home_score"
+                                                                min="0"
+                                                                max="999"
+                                                                value="{{ $match->home_score ?? 0 }}"
+                                                                aria-label="Marcador local"
+                                                                required
+                                                                class="w-14 rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 text-sm text-center"
+                                                            >
+                                                            <span class="text-gray-400 font-bold">-</span>
+                                                            <input
+                                                                type="number"
+                                                                name="away_score"
+                                                                min="0"
+                                                                max="999"
+                                                                value="{{ $match->away_score ?? 0 }}"
+                                                                aria-label="Marcador visitante"
+                                                                required
+                                                                class="w-14 rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 text-sm text-center"
+                                                            >
+                                                        </div>
+
+                                                        @if ($maxGames > 1)
+                                                            <div class="flex flex-wrap items-center gap-2">
+                                                                <span class="text-xs text-gray-500">Parciales:</span>
+                                                                @for ($i = 0; $i < $maxGames; $i++)
+                                                                    <div class="inline-flex items-center gap-1 bg-gray-50 px-1.5 py-1 rounded border border-gray-200">
+                                                                        <input
+                                                                            type="number"
+                                                                            name="games[{{ $i }}][home]"
+                                                                            min="0"
+                                                                            max="999"
+                                                                            value="{{ $partials[$i]['home'] ?? '' }}"
+                                                                            placeholder="L"
+                                                                            aria-label="Parcial {{ $i + 1 }} local"
+                                                                            class="w-11 rounded border-gray-300 text-xs text-center p-1"
+                                                                        >
+                                                                        <span class="text-xs text-gray-400">-</span>
+                                                                        <input
+                                                                            type="number"
+                                                                            name="games[{{ $i }}][away]"
+                                                                            min="0"
+                                                                            max="999"
+                                                                            value="{{ $partials[$i]['away'] ?? '' }}"
+                                                                            placeholder="V"
+                                                                            aria-label="Parcial {{ $i + 1 }} visitante"
+                                                                            class="w-11 rounded border-gray-300 text-xs text-center p-1"
+                                                                        >
+                                                                    </div>
+                                                                @endfor
+                                                            </div>
+                                                        @endif
+                                                    </div>
+
+                                                    <div class="flex flex-wrap items-center gap-2">
+                                                        @if ($validationMode === 'screenshot_required' && ! $isOrganizer)
+                                                            <input
+                                                                type="file"
+                                                                name="evidence"
+                                                                accept="image/*"
+                                                                required
+                                                                class="text-xs text-gray-600 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+                                                            >
+                                                        @endif
+
+                                                        <button type="submit" class="inline-flex items-center px-3 py-1.5 bg-indigo-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-indigo-700 transition">
+                                                            Guardar
+                                                        </button>
+                                                    </div>
                                                 </form>
                                             @endif
                                         </div>

@@ -42,8 +42,8 @@ class MatchController extends Controller
             'home_score' => ['required', 'integer', 'min:0', 'max:999'],
             'away_score' => ['required', 'integer', 'min:0', 'max:999'],
             'games' => ['nullable', 'array'],
-            'games.*.home' => ['required_with:games', 'integer', 'min:0', 'max:999'],
-            'games.*.away' => ['required_with:games', 'integer', 'min:0', 'max:999'],
+            'games.*.home' => ['nullable', 'integer', 'min:0', 'max:999'],
+            'games.*.away' => ['nullable', 'integer', 'min:0', 'max:999'],
             'evidence' => $evidenceRule,
         ], [
             'home_score.required' => 'El marcador local es obligatorio.',
@@ -76,15 +76,18 @@ class MatchController extends Controller
 
         $details = $match->details;
         if (! empty($validated['games'])) {
-            $details = [
-                'games' => collect($validated['games'])
-                    ->map(fn (array $game): array => [
-                        'home' => (int) $game['home'],
-                        'away' => (int) $game['away'],
-                    ])
-                    ->values()
-                    ->all(),
-            ];
+            $filteredGames = collect($validated['games'])
+                ->filter(fn (array $game): bool => isset($game['home'], $game['away']) && $game['home'] !== '' && $game['away'] !== '')
+                ->map(fn (array $game): array => [
+                    'home' => (int) $game['home'],
+                    'away' => (int) $game['away'],
+                ])
+                ->values()
+                ->all();
+
+            if ($filteredGames !== []) {
+                $details = ['games' => $filteredGames];
+            }
         }
 
         $evidencePath = $match->evidence_path;
