@@ -63,4 +63,12 @@ class User extends Authenticatable
     {
         return $this->belongsToMany(Team::class)->withPivot('role', 'joined_at');
     }
+
+    /**
+     * Tournaments organized by this user.
+     */
+    public function organizedTournaments(): HasMany
+    {
+        return $this->hasMany(Tournament::class, 'organizer_id');
+    }
 }
