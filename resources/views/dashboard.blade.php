@@ -9,6 +9,7 @@
         $user = auth()->user();
         $ownedTeamsCount = $user->ownedTeams()->count();
         $myTeams = $user->teams()->withCount('members')->get();
+        $participatingTournaments = $user->participatingTournaments();
         $organizedTournaments = $user->organizedTournaments()->withCount('teams')->latest()->get();
     @endphp
 
@@ -95,6 +96,55 @@
                                         @endif
                                         <span class="text-gray-500">{{ $team->members_count }} miembros</span>
                                     </div>
+                                </div>
+                            </a>
+                        @endforeach
+                    </div>
+                @endif
+            </div>
+
+            <!-- Torneos en los que Participo -->
+            <div class="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
+                <div class="flex items-center justify-between mb-4">
+                    <h4 class="text-lg font-semibold text-gray-900">Torneos en los que Participo</h4>
+                    <a href="{{ route('tournaments.index') }}" class="text-sm text-indigo-600 hover:text-indigo-800 font-medium">
+                        Explorar torneos &rarr;
+                    </a>
+                </div>
+
+                @if ($participatingTournaments->isEmpty())
+                    <div class="text-center py-8 border-2 border-dashed border-gray-200 rounded-lg">
+                        <p class="text-gray-600 text-sm">Ninguno de tus equipos está inscrito todavía en torneos de otros organizadores.</p>
+                    </div>
+                @else
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        @foreach ($participatingTournaments as $tournament)
+                            @php
+                                $statusMap = [
+                                    'open' => ['Abierto', 'bg-emerald-100 text-emerald-800'],
+                                    'in_progress' => ['En curso', 'bg-amber-100 text-amber-800'],
+                                    'completed' => ['Finalizado', 'bg-gray-100 text-gray-700'],
+                                ];
+                                [$statusLabel, $statusClass] = $statusMap[$tournament->status] ?? [$tournament->status, 'bg-gray-100 text-gray-700'];
+                                $formatLabel = $tournament->format === 'league' ? 'Liguilla' : 'Eliminatoria';
+                            @endphp
+                            <a href="{{ route('tournaments.show', $tournament) }}" class="block p-4 border border-gray-200 rounded-lg hover:border-indigo-300 hover:bg-indigo-50/30 transition">
+                                <div class="flex items-center justify-between gap-2 mb-2">
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium {{ $statusClass }}">
+                                        {{ $statusLabel }}
+                                    </span>
+                                    <span class="text-xs font-medium text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full">
+                                        {{ $formatLabel }}
+                                    </span>
+                                </div>
+                                <h5 class="font-semibold text-gray-900 truncate">{{ $tournament->name }}</h5>
+                                <p class="text-xs text-gray-500 mt-1">{{ $tournament->game }}</p>
+                                <div class="mt-3 flex flex-wrap items-center gap-1.5 pt-2 border-t border-gray-100">
+                                    @foreach ($tournament->teams as $participatingTeam)
+                                        <span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-gray-100 text-gray-800">
+                                            [{{ $participatingTeam->tag }}] {{ $participatingTeam->name }}
+                                        </span>
+                                    @endforeach
                                 </div>
                             </a>
                         @endforeach
